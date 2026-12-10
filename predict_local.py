@@ -1,101 +1,83 @@
-import os
-import sys
+"""Local predictor for the notebook's Fake=0, Real=1 sigmoid model."""
 
-def main():
-    print("====================================================")
-    print("      DEEPFAKE DETECTION LOCAL PREDICTOR            ")
-    print("====================================================\n")
-    
-    # 1. Check for required libraries
+import argparse
+import math
+import sys
+from pathlib import Path
+
+MODEL_NAME = "deepfake_detector.h5"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", nargs="?", help="Path to a JPG or PNG. Prompts if omitted.")
+    parser.add_argument("--model", type=Path, help="Trusted Keras model (.h5 or .keras).")
+    parser.add_argument("--no-display", action="store_true", help="Print results without opening a window.")
+    args = parser.parse_args(argv)
+
+    def fail(message):
+        print(f"Error: {message}", file=sys.stderr)
+        return 1
+
+    candidates = [Path.cwd() / MODEL_NAME, Path.home() / "Downloads" / MODEL_NAME]
+    model_path = args.model.expanduser() if args.model else next(
+        (candidate for candidate in candidates if candidate.is_file()), None
+    )
+    if model_path is None or not model_path.is_file():
+        return fail("No model file found. Export the trained notebook model and pass --model PATH.")
+
+    image_path = args.image
+    if image_path is None:
+        try:
+            image_path = input("Paste the path to your test image:\n> ").strip().strip("\"'")
+        except EOFError:
+            return fail("No image path provided.")
+    if not image_path or not Path(image_path).expanduser().is_file():
+        return fail("The specified image does not exist.")
+
     try:
-        import tensorflow as tf
         import cv2
         import numpy as np
-        import matplotlib.pyplot as plt
-    except ImportError as e:
-        print(f"Error: Missing required library: {e.name}")
-        print("Please install the requirements first by running:")
-        print("pip install tensorflow opencv-python matplotlib numpy")
-        return
+        import tensorflow as tf
+        if not args.no_display:
+            import matplotlib.pyplot as plt
+    except ImportError as exc:
+        return fail(f"Missing dependency {exc.name}. Run pip install -r requirements.txt.")
 
-    # 2. Look for the trained model file
-    model_name = "deepfake_detector.h5"
-    downloads_dir = r"C:\Users\SKV\Downloads"
-    model_path = os.path.join(downloads_dir, model_name)
-    
-    if not os.path.exists(model_path):
-        # Fallback check in current directory
-        if os.path.exists(model_name):
-            model_path = model_name
-        else:
-            print(f"Error: Could not find '{model_name}' in your Downloads folder.")
-            print("To run local predictions, you must first:")
-            print("  1. Open the corrected notebook in Google Colab.")
-            print("  2. Train the model using the free cloud GPU.")
-            print("  3. Save the model by running: model.save('deepfake_detector.h5')")
-            print(f"  4. Download it and place it in: {downloads_dir}\n")
-            return
-
-    # 3. Load the model
-    print(f"Loading deep learning model from {model_path}...")
     try:
-        model = tf.keras.models.load_model(model_path)
-        print("Model loaded successfully!\n")
-    except Exception as e:
-        print(f"Error loading model: {e}")
-        return
+        # imdecode also accepts paths with non-ASCII names on Windows.
+        encoded = np.frombuffer(Path(image_path).expanduser().read_bytes(), dtype=np.uint8)
+        bgr = cv2.imdecode(encoded, cv2.IMREAD_COLOR) if encoded.size else None
+        if bgr is None:
+            return fail("Could not decode the image. Use a valid JPG or PNG.")
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        # EfficientNet includes rescaling: keep the RGB values in [0, 255].
+        batch = np.expand_dims(cv2.resize(rgb, (224, 224)), axis=0)
+        model = tf.keras.models.load_model(model_path, compile=False)
+        output = np.asarray(model.predict(batch, verbose=0))
+        if output.shape != (1, 1):
+            return fail("Expected one sigmoid score for the supplied image.")
+        real_score = float(output[0, 0])
+        if not math.isfinite(real_score) or not 0 <= real_score <= 1:
+            return fail("The model returned a score outside [0, 1].")
+    except Exception as exc:
+        return fail(f"Prediction failed: {exc}")
 
-    # 4. Get input image path
-    if len(sys.argv) > 1:
-        img_path = sys.argv[1]
-    else:
-        img_path = input("Please drag-and-drop or paste the absolute path to your test image:\n> ").strip().strip('\"\'')
+    real, fake = 100 * real_score, 100 * (1 - real_score)
+    decision = "REAL" if real_score > 0.5 else "FAKE"
+    print("\nPrediction Results:")
+    print(f"  Fake Probability : {fake:.2f}%")
+    print(f"  Real Probability : {real:.2f}%")
+    print(f"  Final Decision   : {decision}")
 
-    if not img_path:
-        print("Error: No image path provided.")
-        return
-
-    if not os.path.exists(img_path):
-        print(f"Error: File does not exist at '{img_path}'")
-        return
-
-    # 5. Load and preprocess image
-    print(f"Reading image: {os.path.basename(img_path)}...")
-    img = cv2.imread(img_path)
-    if img is None:
-        print("Error: Could not read image file. Make sure it is a valid JPG/PNG.")
-        return
-
-    # Convert BGR to RGB
-    img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-    
-    # Preprocess (resize to 224x224, keep raw [0, 255] scale to match fixed EfficientNet)
-    img_resized = cv2.resize(img_rgb, (224, 224))
-    img_batch = np.expand_dims(img_resized, axis=0)
-
-    # 6. Predict
-    print("Running deepfake detection inference...")
-    try:
-        pred_prob = model.predict(img_batch)[0][0]
-        
-        real_prob = pred_prob * 100
-        fake_prob = (1 - pred_prob) * 100
-        final_pred = "REAL" if pred_prob > 0.5 else "FAKE"
-        
-        print("\nPrediction Results:")
-        print(f"  Fake Probability : {fake_prob:.2f}%")
-        print(f"  Real Probability : {real_prob:.2f}%")
-        print(f"  Final Decision   : {final_pred}\n")
-        
-        # Display image
+    if not args.no_display:
         plt.figure(figsize=(6, 6))
-        plt.imshow(img_rgb)
-        plt.title(f"Prediction: {final_pred} (Real: {real_prob:.1f}%, Fake: {fake_prob:.1f}%)")
-        plt.axis('off')
+        plt.imshow(rgb)
+        plt.title(f"Prediction: {decision} (Real: {real:.1f}%, Fake: {fake:.1f}%)")
+        plt.axis("off")
         plt.show()
-        
-    except Exception as e:
-        print(f"Error running model prediction: {e}")
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

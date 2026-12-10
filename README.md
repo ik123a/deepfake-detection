@@ -1,71 +1,32 @@
-# Premium Deepfake Detection using EfficientNetB0
+# Deepfake image detection
 
-A state-of-the-art Deepfake Image Detection pipeline built using TensorFlow/Keras and pre-trained EfficientNetB0. This project features high-efficiency transfer learning, robust data pipeline preprocessing (free from the infamous EfficientNet double-rescaling bug), dual runtime support (Google Colab GPU and quick laptop CPU modes), and a standalone desktop prediction client.
+An experimental TensorFlow/Keras image classifier using an EfficientNetB0 backbone and a local prediction command. The single sigmoid output represents the training label `Real = 1`; `Fake = 0`. These are model estimates, not proof of authenticity.
 
----
+## Train and export
 
-## 🌟 Key Features
+1. Install dependencies with `python -m pip install -r requirements.txt`.
+2. Open [DFDM_fixed.ipynb](DFDM_fixed.ipynb) in Jupyter or Google Colab. Training downloads the Kaggle dataset and ImageNet backbone weights; GPU time and metrics depend on the environment and dataset. The notebook’s `LAPTOP_MODE` variable is currently unused and does not shorten the run.
+3. After training, use a new notebook cell to check the class mapping and export the model:
 
-* **EfficientNetB0 Backbone:** Leverages transfer learning with pre-trained ImageNet weights for highly accurate spatial feature extraction.
-* **Double-Rescaling Resolution:** Configured to avoid Keras's built-in scaling conflict, allowing gradients to flow correctly and achieving high validation accuracy rapidly.
-* **Smart Laptop Mode (`LAPTOP_MODE = True`):** Enables rapid pipeline verification on standard CPUs (takes only ~3 minutes) before kicking off heavy cloud training.
-* **Interactive Visualizations:** Renders live training accuracy/loss curves and clean, correctly labeled confusion matrices to evaluate True Positives and False Positives accurately.
-* **Robust Local Predictor:** Includes a standalone desktop script to load trained model weights (`.h5`) and run instant predictions on any custom image locally.
-
----
-
-## 🛠️ Project Structure
-
-```
-├── DFDM_fixed.ipynb     # The core Jupyter Notebook for training & evaluation (Colab/Local)
-├── predict_local.py     # Standalone local prediction CLI client
-└── README.md            # Project documentation and setup guide
-```
-
----
-
-## 🚀 Quick Start Guide
-
-### 1. Environment Installation
-Ensure you have Python 3.10+ installed. Open your terminal or Conda command prompt and run:
-```bash
-pip install -r requirements.txt
-```
-
-### 2. Model Training & Fine-Tuning
-Open `DFDM_fixed.ipynb` in your environment (Jupyter Lab, VS Code, or Google Colab):
-* **On Laptop CPU (Lightweight Testing):** Set `LAPTOP_MODE = True` in Cell 4. The notebook will automatically train on a small, fast subset of the data, verify the entire pipeline, and save your model to your Downloads folder in under 3 minutes.
-* **On Google Colab (Full Training):** Set `LAPTOP_MODE = False`, enable the **T4 GPU** runtime, and run all cells. The pipeline will train on the full 112,000 images in under an hour, yielding highly accurate deepfake detection. Save the resulting weights using `model.save("deepfake_detector.h5")`.
-
----
-
-## 🔍 Standalone Local Predictions
-
-Once you have trained the model and have the `deepfake_detector.h5` weights file in your Downloads folder, you can run instant local predictions on any image:
-
-1. Open your terminal and run:
-   ```bash
-   python predict_local.py
-   ```
-2. Paste or drag-and-drop the path to your image when prompted:
-   ```text
-   Please paste the absolute path to your test image:
-   > C:\Users\SKV\Pictures\my_photo.jpg
-   ```
-3. The script will instantly output the deepfake probability and render the decision:
-   ```text
-   Prediction Results:
-     Fake Probability : 98.42%
-     Real Probability : 1.58%
-     Final Decision   : FAKE
+   ```python
+   assert {name.lower(): idx for name, idx in train_data.class_indices.items()} == {"fake": 0, "real": 1}
+   model.save("deepfake_detector.h5")
    ```
 
----
+   No trained weights are bundled. The notebook trains on RGB pixels in the 0–255 range; EfficientNet rescales internally.
 
-## 📊 Model Architecture details
+## Local prediction
 
-* **Base Network:** EfficientNetB0 (Feature extractor, frozen during Stage 1, fine-tuned in Stage 2).
-* **Global Average Pooling:** Converts 2D feature maps into a 1D vector.
-* **Fully Connected Layer:** 256 Neurons with ReLU activation.
-* **Regularization:** Dropout layer (rate = 0.5) to prevent overfitting.
-* **Output Classification:** 1 Neuron with Sigmoid activation (outputs class `0` for Fake and `1` for Real).
+```sh
+python predict_local.py "path/to/photo.png" --model "path/to/deepfake_detector.h5" --no-display
+```
+
+Load only trusted model files. Omit `--no-display` for the original result window. Omit the image path to use the interactive prompt. Without `--model`, the command uses `deepfake_detector.h5` from the current directory or your home Downloads directory. `python predict_local.py --help` works without TensorFlow.
+
+## Local verification
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+The tests use generated images and a model stub; they check the CLI and preprocessing without training, a Kaggle account, or a saved model.
